@@ -3,6 +3,7 @@ import { requireStaff } from '@/lib/auth';
 import { createSupabaseAdminClient } from '@/lib/supabase-admin';
 import { getRunTripIds } from '@/lib/trip-run-detail';
 import { COPILOT_SEAT_NUMBER, sellableSeatCount } from '@/lib/seats';
+import { loadBlockedSeats } from '@/lib/seat-blocks';
 
 export async function GET(request, { params }) {
   const auth = await requireStaff();
@@ -41,6 +42,8 @@ export async function GET(request, { params }) {
       passengerMap = new Map((profiles || []).map((p) => [p.id, p]));
     }
 
+    const blocked = await loadBlockedSeats(supabase, ids);
+
     const ticketBySeat = new Map();
     for (const t of tickets || []) ticketBySeat.set(Number(t.seat_number), t);
 
@@ -52,7 +55,12 @@ export async function GET(request, { params }) {
       }
       const ticket = ticketBySeat.get(n);
       if (!ticket) {
-        seats.push({ number: n, state: 'available' });
+        const block = blocked.get(n);
+        seats.push(
+          block
+            ? { number: n, state: 'blocked', block: { reason: block.reason || null, created_at: block.created_at } }
+            : { number: n, state: 'available' }
+        );
         continue;
       }
       const passenger = passengerMap.get(ticket.passenger_id);
@@ -72,7 +80,7 @@ export async function GET(request, { params }) {
       });
     }
 
-    return NextResponse.json({ capacity, sold: tickets?.length || 0, seats });
+    return NextResponse.json({ capacity, sold: tickets?.length || 0, blocked: seats.filter((s) => s.state === 'blocked').length, seats });
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

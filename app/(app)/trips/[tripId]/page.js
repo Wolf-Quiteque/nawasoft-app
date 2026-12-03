@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { AlertCircle, Bus as BusIcon, User, SlidersHorizontal, Ticket as TicketIcon, Phone, Plus, Settings2 } from 'lucide-react';
+import { AlertCircle, Bus as BusIcon, User, SlidersHorizontal, Ticket as TicketIcon, Phone, Plus, Settings2, Lock, LockOpen } from 'lucide-react';
 import BackButton from '@/components/BackButton';
 import { Card } from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
@@ -32,6 +32,38 @@ export default function TripDetailPage() {
   const [seatSheet, setSeatSheet] = useState(null);
   const [issueOpen, setIssueOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  // { number, mode: 'block' | 'unblock', reason? } for the seat being blocked or released.
+  const [blockSheet, setBlockSheet] = useState(null);
+  const [blockReason, setBlockReason] = useState('');
+  const [savingBlock, setSavingBlock] = useState(false);
+
+  const openBlockSheet = (seat, mode) => {
+    setBlockReason('');
+    setBlockSheet({ number: seat.number, mode, reason: seat.block?.reason || null });
+  };
+
+  const saveBlock = async () => {
+    if (!blockSheet) return;
+    const blocking = blockSheet.mode === 'block';
+    setSavingBlock(true);
+    try {
+      const res = await fetch(`/api/trips/${tripId}/seat-blocks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seat_number: blockSheet.number, blocked: blocking, reason: blockReason }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'Falha ao atualizar o assento');
+      toast(blocking ? `Assento ${blockSheet.number} bloqueado.` : `Assento ${blockSheet.number} desbloqueado.`, 'success');
+      setBlockSheet(null);
+      refetch();
+      refetchSeats();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setSavingBlock(false);
+    }
+  };
 
   const openLimitSheet = () => {
     const current = data?.run?.legs?.find((l) => l.sales_capacity_limit != null)?.sales_capacity_limit;
@@ -102,7 +134,9 @@ export default function TripDetailPage() {
           </div>
           <div className="text-right">
             <p className="text-3xl font-black leading-none">{run.sold}<span className="text-lg font-semibold text-white/75">/{run.capacity}</span></p>
-            <p className="text-[11px] text-white/80">{run.remaining} livres</p>
+            <p className="text-[11px] text-white/80">
+              {run.remaining} livres{run.blocked ? ` · ${run.blocked} bloqueado${run.blocked > 1 ? 's' : ''}` : ''}
+            </p>
           </div>
         </div>
         {run.driver ? (
@@ -152,6 +186,12 @@ export default function TripDetailPage() {
             seats={seatData.seats}
             selectable={false}
             onOccupiedTap={(seat) => setSeatSheet(seat)}
+            onAvailableTap={
+              run.status === 'scheduled' || run.status === 'boarding'
+                ? (seat) => openBlockSheet(seat, 'block')
+                : undefined
+            }
+            onBlockedTap={(seat) => openBlockSheet(seat, 'unblock')}
           />
         ) : null}
       </Card>
@@ -202,6 +242,45 @@ export default function TripDetailPage() {
             Guardar
           </Button>
         </div>
+      </Sheet>
+
+      <Sheet
+        open={Boolean(blockSheet)}
+        onClose={() => setBlockSheet(null)}
+        title={blockSheet ? `Assento ${blockSheet.number}` : ''}
+      >
+        {blockSheet?.mode === 'block' ? (
+          <div className="flex flex-col gap-3 pb-4">
+            <p className="text-sm text-muted-foreground">
+              Bloquear este assento só nesta viagem ({run.bus?.license_plate}, {formatTime(run.departure_time)}). Ninguém o
+              poderá comprar nem reservar — Sunmi, site, aplicação, agentes ou NAWASOFT — em nenhum percurso deste autocarro.
+            </p>
+            <Input
+              placeholder="Motivo (opcional)"
+              maxLength={200}
+              value={blockReason}
+              onChange={(e) => setBlockReason(e.target.value)}
+            />
+            <Button className="w-full" onClick={saveBlock} loading={savingBlock}>
+              <Lock size={14} /> Bloquear assento
+            </Button>
+          </div>
+        ) : blockSheet ? (
+          <div className="flex flex-col gap-3 pb-4">
+            <p className="text-sm text-muted-foreground">
+              Este assento está bloqueado nesta viagem e não está à venda em nenhuma plataforma.
+            </p>
+            {blockSheet.reason ? (
+              <div className="rounded-xl bg-muted p-2.5 text-sm">
+                <p className="text-[11px] text-muted-foreground">Motivo</p>
+                <p className="font-semibold">{blockSheet.reason}</p>
+              </div>
+            ) : null}
+            <Button variant="secondary" className="w-full" onClick={saveBlock} loading={savingBlock}>
+              <LockOpen size={14} /> Desbloquear assento
+            </Button>
+          </div>
+        ) : null}
       </Sheet>
 
       <Sheet open={Boolean(seatSheet)} onClose={() => setSeatSheet(null)} title={seatSheet ? `Assento ${seatSheet.number}` : ''}>
